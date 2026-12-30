@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<title>Delegate Desk Scanner</title>
+<title>LSF '27 Delegate Desk Scanner</title>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <style>
-:root{--ink:#1a2130;--muted:#687386;--soft:#eef1f5;--accent:#2b59c3;--ok:#157347;--warn:#b26a00;--bad:#b42318;--font:system-ui,-apple-system,"Segoe UI",sans-serif}
+:root{--ink:#1a2130;--muted:#687386;--soft:#eef1f5;--accent:#6E0D12;--ok:#157347;--warn:#b26a00;--bad:#b42318;--font:system-ui,-apple-system,"Segoe UI",sans-serif}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{margin:0;height:100%;background:#0d1117;color:#fff;font:15px/1.4 var(--font)}
 .screen{position:fixed;inset:0;display:flex;flex-direction:column}
@@ -33,16 +33,19 @@ input:focus,select:focus{outline:none;border-color:var(--accent);background:#fff
 .go{background:var(--accent);color:#fff;border:0;border-radius:12px;padding:14px;font:600 15px var(--font)}
 .err{color:var(--bad);font-size:13px;min-height:1em}
 .note{color:var(--muted);font-size:12.5px;margin:0}
+.result .p{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}.pill{font-size:12.5px;font-weight:700;border-radius:99px;padding:3px 10px;background:var(--soft);color:var(--ink)}
+.pill.role{background:#6E0D12;color:#fff}.pill.acc{background:#FBF1E2;color:#6E0D12;border:1px solid #6E0D12}
+.banner{position:absolute;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 100px);z-index:3;background:#b42318;color:#fff;border-radius:14px;padding:14px 16px;font-weight:700;font-size:16px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
 </style>
 </head>
 <body>
 <div class="setup" id="setup">
   <form class="card" id="form">
-    <h1>Delegate Desk Scanner</h1>
+    <h1>LSF '27 Delegate Desk Scanner</h1>
     <p class="note">Keeps the camera open and checks in every QR held up to it. Results also appear on any display set to the same station.</p>
     <label for="code">Your access code<input id="code" autocomplete="off" autocapitalize="characters" placeholder="e.g. 7KQ2MXRT" required></label>
     <label for="desk">Desk<select id="desk"><option value="Registration">Registration Desk</option><option value="Socials">Socials Desk</option></select></label>
-    <label for="station">Station name (type the same on the display laptop)<input id="station" placeholder="e.g. Reg Desk 1" required></label>
+    <label for="station">Station name (fills in with your name when you start)<input id="station" placeholder="Your name" autocomplete="off"></label>
     <div class="err" id="err"></div>
     <button class="go" type="submit" id="go">Start scanning</button>
   </form>
@@ -53,6 +56,7 @@ input:focus,select:focus{outline:none;border-color:var(--accent);background:#fff
   <div class="frame" id="frame"></div>
   <div class="top"><div><b id="t-station"></b><small id="t-who"></small></div><button id="stop" type="button">Settings</button></div>
   <div class="count" id="count">0 scanned</div>
+  <div class="banner" id="banner" hidden></div>
   <div class="result wait" id="result"><div class="t">Ready</div><div class="s">Hold a delegate's QR code inside the square.</div></div>
 </div>
 
@@ -60,7 +64,7 @@ input:focus,select:focus{outline:none;border-color:var(--accent);background:#fff
 const API = "https://script.google.com/macros/s/AKfycbwUV1OyQ3u-uIew1MNsDqAGb4sP0oswIgT85JlgyjOhmesXXAW7rRrCnvwCPg5irlmJ/exec";
 const $ = s => document.querySelector(s);
 const ls = { get:(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:v;}catch(_){return d;}}, set:(k,v)=>{try{localStorage.setItem(k,v);}catch(_){}} };
-const st = { token:"", me:null, desk:"Registration", station:"", stream:null, timer:null, last:"", lastAt:0, queue:[], busy:false, n:0, audio:null, detector:null, wake:null };
+const st = { del:new Map(), settings:{}, ready:false, since:0, ft:null, bt:null, jobN:0, lastJob:0, token:"", me:null, desk:"Registration", station:"", stream:null, timer:null, last:"", lastAt:0, queue:[], busy:false, n:0, audio:null, detector:null, wake:null };
 
 try{localStorage.removeItem("sc-code");}catch(_){} $("#desk").value = ls.get("sc-desk","Registration"); $("#station").value = ls.get("sc-station","");
 
@@ -80,7 +84,10 @@ $("#form").addEventListener("submit", async e => {
     st.me = r.me;
     const allowed = { Registration:["EC","REG","REGTEAM"], Socials:["EC","SOCIALS","REGTEAM"] }[st.desk];
     if (allowed.indexOf(st.me.role) < 0) throw new Error("Your role (" + st.me.roleLabel + ") can't check people in at the " + st.desk + " desk.");
+    if (st.me.role === "REGTEAM" || !st.station) st.station = st.me.name || st.station || "Scanner";
+    $("#station").value = st.station;
     ls.set("sc-desk", st.desk); ls.set("sc-station", st.station);
+    st.ready = false; loadData();
     await startCamera();
   } catch (err) { $("#err").textContent = err.message || "Could not start."; }
   $("#go").disabled = false;
@@ -99,7 +106,7 @@ async function startCamera(){
   loop();
 }
 function stopCamera(){
-  clearTimeout(st.timer); st.timer = null;
+  clearTimeout(st.timer); st.timer = null; clearTimeout(st.ft); st.ready = false;
   if (st.stream) st.stream.getTracks().forEach(t => t.stop()); st.stream = null;
   try { st.wake && st.wake.release(); } catch (_) {}
   $("#screen").hidden = true; $("#setup").hidden = false;
@@ -125,47 +132,115 @@ async function loop(){
   st.timer = setTimeout(loop, 120);
 }
 
+function up(d){ if (!d || !d.id) return; const k = String(d.id).toUpperCase(); st.del.set(k, Object.assign({}, st.del.get(k) || {}, d)); }
+async function loadData(){
+  try {
+    const b = await api("bootstrap");
+    st.settings = b.settings || {}; st.del = new Map();
+    (b.delegates || []).forEach(d => st.del.set(String(d.id).toUpperCase(), d));
+    st.since = b.feedSeq || 0; st.ready = true; feedLoop();
+  } catch (_) { if (st.token) setTimeout(loadData, 4000); }
+}
+async function feedLoop(){
+  clearTimeout(st.ft); if (!st.token) return;
+  try {
+    const r = await api("feed", { since: st.since });
+    if (r.seq < st.since) st.since = 0;
+    const ev = r.events || []; ev.forEach(e => { if (e.delegate) up(e.delegate); if (e.kind === "reload") loadData(); });
+    if (ev.length) st.since = ev[ev.length - 1].seq;
+  } catch (_) {}
+  st.ft = setTimeout(feedLoop, document.visibilityState === "visible" ? 1500 : 10000);
+}
+function blockedOf(d){ const b = Number(st.settings.blockAt || 0); return !!d.blocked || (b > 0 && Number(d.unpaid || 0) >= b); }
+function sameDay(iso){ return iso && new Date(iso).toDateString() === new Date().toDateString(); }
+function predict(d){
+  if (!st.ready) return null;
+  if (!d) return { outcome:"notfound" };
+  if (d.removed) return { outcome:"removed" };
+  if (blockedOf(d)) return { outcome:"blocked" };
+  if (st.desk === "Registration") return d.regAt ? { outcome:"dup", at:d.regAt, by:d.regBy } : { outcome:"ok" };
+  if (st.settings.socialsNeedsReg && !d.regAt) return { outcome:"notregistered" };
+  if (sameDay(d.socLast)) return { outcome:"dup", at:d.socLast };
+  return { outcome:"ok" };
+}
 function onCode(text){
   const now = Date.now();
-  if (text === st.last && now - st.lastAt < 5000) return;   // same card still in front of the camera
+  if (text === st.last && now - st.lastAt < 5000) return;
   st.last = text; st.lastAt = now;
   try { navigator.vibrate && navigator.vibrate(40); } catch (_) {}
-  const m = String(text).match(/D-[A-Z0-9]{6}/i);
-  st.queue.push({ text, id: m ? m[0].toUpperCase() : "" });
-  show("wait", "Checking…", m ? m[0].toUpperCase() : "", "");
-  pump();
+  const m = String(text).match(/D-[A-Z0-9]{6}/i), id = m ? m[0].toUpperCase() : "";
+  const job = { text, id, seq: ++st.jobN };
+  if (!id) { api("pushLive", { station: st.station, kind:"notfound", code: text, desk: st.desk }).catch(() => {}); verdict({ outcome:"notfound" }, job); return; }
+  const d = st.del.get(id), p = predict(d);
+  if (p) {
+    job.pred = p.outcome;
+    if (p.outcome === "ok") {
+      job.prev = { regAt: d.regAt, regBy: d.regBy, socLast: d.socLast };
+      const iso = new Date().toISOString();
+      if (st.desk === "Registration") { d.regAt = iso; d.regBy = st.me.name; } else d.socLast = iso;
+      p.at = iso;
+    }
+    verdict(Object.assign({ delegate: d }, p), job);
+  } else { st.lastJob = job.seq; show("wait", "Checking…", id, ""); }
+  send(job, 0);
 }
-async function pump(){
-  if (st.busy) return; st.busy = true;
-  while (st.queue.length) {
-    const job = st.queue.shift();
-    try {
-      if (!job.id) {
-        api("pushLive", { station: st.station, kind:"notfound", code: job.text, desk: st.desk }).catch(() => {});
-        verdict({ outcome:"notfound" }, job); continue;
-      }
-      const r = await api("checkIn", { id: job.id, desk: st.desk, station: st.station });
-      verdict(r, job);
-    } catch (err) { show("bad", "Not saved", job.id, err.message || "Network problem. Scan again."); beep("bad"); }
+async function send(job, tries){
+  try {
+    const r = await api("checkIn", { id: job.id, desk: st.desk, station: st.station });
+    if (r.delegate) up(r.delegate);
+    r.delegate = st.del.get(job.id) || r.delegate;
+    let out = r.outcome;
+    if (tries > 0 && out === "dup" && job.pred === "ok") out = "ok";
+    r.outcome = out;
+    if (!job.pred) { verdict(r, job); return; }
+    if (out !== job.pred) {
+      if (job.pred === "ok") { st.n = Math.max(0, st.n - 1); $("#count").textContent = st.n + " checked in"; }
+      if (st.lastJob === job.seq) verdict(r, job); else late(r, job);
+    }
+  } catch (err) {
+    if (tries < 3) { setTimeout(() => send(job, tries + 1), 700 * (tries + 1)); return; }
+    const d = st.del.get(job.id);
+    if (job.prev && d) Object.assign(d, job.prev);
+    if (job.pred === "ok") { st.n = Math.max(0, st.n - 1); $("#count").textContent = st.n + " checked in"; }
+    const nm = (d && d.name) || job.id;
+    if (st.lastJob === job.seq) { show("bad", "Not saved", nm, "Scan their card again. (" + (err.message || "Network problem") + ")"); beep("bad"); }
+    else late({ outcome:"error", delegate:d }, job);
   }
-  st.busy = false;
+}
+function late(r, job){
+  const d = r.delegate || st.del.get(job.id), nm = (d && d.name) || job.id;
+  const msg = { dup:"was ALREADY checked in at another desk", blocked:"is BLOCKED from entry", removed:"was REMOVED from their delegation", notregistered:"is NOT registered yet", notfound:"is NOT in our records", error:"was NOT saved. Scan their card again" }[r.outcome];
+  if (!msg) return;
+  const b = $("#banner"); b.textContent = "Stop: " + nm + " " + msg + "."; b.hidden = false;
+  clearTimeout(st.bt); st.bt = setTimeout(() => { b.hidden = true; }, 9000);
+  beep("bad");
 }
 const when = iso => iso ? new Date(iso).toLocaleString("en-PK", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" }) : "";
+const tm = iso => iso ? new Date(iso).toLocaleTimeString("en-PK", { hour:"numeric", minute:"2-digit" }) : "";
 function verdict(r, job){
+  st.lastJob = job.seq;
   const d = r.delegate, desk = st.desk;
   let lvl = "ok", t = "Verified", s = "";
   if (r.outcome === "notfound" || !d) { lvl = "bad"; t = "Not in our records"; s = "Don't admit. Send to the Registration Desk."; }
-  else if (r.outcome === "blocked") { lvl = "bad"; t = "Entry blocked"; s = d.blockWhy || "Unpaid fines PKR " + (d.unpaid || 0).toLocaleString(); }
+  else if (r.outcome === "removed") { lvl = "bad"; t = "Removed from delegation"; s = (d.remWhy ? d.remWhy + ". " : "") + "Don't admit. Send to Registrations."; }
+  else if (r.outcome === "blocked") { lvl = "bad"; t = "Entry blocked"; s = d.blockWhy || "Unpaid fines PKR " + Number(d.unpaid || 0).toLocaleString(); }
   else if (r.outcome === "notregistered") { lvl = "bad"; t = "Not registered yet"; s = "Send them to the Registration Desk first."; }
-  else if (r.outcome === "dup") { lvl = "warn"; t = desk === "Socials" ? "Already entered today" : "Already registered"; s = when(r.at) + (r.by ? " by " + r.by : ""); }
-  else { t = desk === "Socials" ? "Verified · entry recorded" : "Verified · registered"; s = (d.dgn || "") + (d.unpaid > 0 ? " · unpaid fines PKR " + d.unpaid.toLocaleString() : ""); if (d.unpaid > 0) lvl = "warn"; st.n++; $("#count").textContent = st.n + " checked in"; }
-  show(lvl, t, d ? d.name : (job.text || "").slice(0, 40), s);
+  else if (r.outcome === "dup") { lvl = "warn"; t = desk === "Socials" ? "Already entered today" : "Already registered"; s = when(r.at) + (r.by ? " by " + r.by : "") + ". Possible shared or copied card."; }
+  else { t = desk === "Socials" ? "Verified · entry recorded" : "Verified · registered"; s = tm(r.at); if (Number(d.unpaid) > 0) { lvl = "warn"; s += " · unpaid fines PKR " + Number(d.unpaid).toLocaleString(); } st.n++; $("#count").textContent = st.n + " checked in"; }
+  const pills = [];
+  if (d && r.outcome !== "notfound") {
+    if (d.type) pills.push(["role", d.type]);
+    if (d.accom) pills.push(["acc", "Accommodation"]);
+    if (d.dgn) pills.push(["dgn", d.dgn]);
+  }
+  show(lvl, t, d ? d.name : (job.text || "").slice(0, 40), s, pills);
   beep(lvl);
 }
-function show(lvl, t, n, s){
+function show(lvl, t, n, s, pills){
   const r = $("#result"); r.className = "result " + lvl;
-  r.innerHTML = '<div class="t"></div><div class="n"></div><div class="s"></div>';
+  r.innerHTML = '<div class="t"></div><div class="n"></div><div class="p"></div><div class="s"></div>';
   r.querySelector(".t").textContent = t; r.querySelector(".n").textContent = n || ""; r.querySelector(".s").textContent = s || "";
+  const pe = r.querySelector(".p"); (pills || []).forEach(([k, v]) => { const e = document.createElement("span"); e.className = "pill " + k; e.textContent = v; pe.appendChild(e); });
   const f = $("#frame"); f.className = "frame " + (lvl === "wait" ? "" : lvl);
 }
 function ensureAudio(){ try { if (!st.audio) st.audio = new (window.AudioContext || window.webkitAudioContext)(); if (st.audio.state === "suspended") st.audio.resume(); } catch (_) {} }
