@@ -99,7 +99,7 @@ async function startCamera(){
   } catch (err) { throw new Error("Camera blocked. Allow camera access for this page in your browser settings, then try again."); }
   const v = $("#video"); v.srcObject = st.stream; await v.play();
   $("#setup").hidden = true; $("#screen").hidden = false;
-  $("#t-station").textContent = st.station + " · " + (st.desk === "Socials" ? "Socials Desk" : "Registration Desk");
+  showTop();
   $("#t-who").textContent = st.me.name + " · " + st.me.roleLabel;
   try { if ("BarcodeDetector" in window && (await BarcodeDetector.getSupportedFormats()).includes("qr_code")) st.detector = new BarcodeDetector({ formats:["qr_code"] }); } catch (_) {}
   try { if (navigator.wakeLock) st.wake = await navigator.wakeLock.request("screen"); } catch (_) {}
@@ -132,13 +132,14 @@ async function loop(){
   st.timer = setTimeout(loop, 120);
 }
 
+function showTop(){ $("#t-station").textContent = st.station + " · " + (st.desk === "Socials" ? "Socials Desk" : "Registration Desk") + " · " + ((st.settings && st.settings.scanDay) || "Day 1"); }
 function up(d){ if (!d || !d.id) return; const k = String(d.id).toUpperCase(); st.del.set(k, Object.assign({}, st.del.get(k) || {}, d)); }
 async function loadData(){
   try {
     const b = await api("bootstrap");
     st.settings = b.settings || {}; st.del = new Map();
     (b.delegates || []).forEach(d => st.del.set(String(d.id).toUpperCase(), d));
-    st.since = b.feedSeq || 0; st.ready = true; feedLoop();
+    st.since = b.feedSeq || 0; st.ready = true; showTop(); feedLoop();
   } catch (_) { if (st.token) setTimeout(loadData, 4000); }
 }
 async function feedLoop(){
@@ -146,7 +147,7 @@ async function feedLoop(){
   try {
     const r = await api("feed", { since: st.since });
     if (r.seq < st.since) st.since = 0;
-    const ev = r.events || []; ev.forEach(e => { if (e.delegate) up(e.delegate); if (e.kind === "reload") loadData(); });
+    const ev = r.events || []; ev.forEach(e => { if (e.delegate) up(e.delegate); if (e.kind === "reload" || e.kind === "settings") { loadData(); if (e.kind === "reload") { st.n = 0; $("#count").textContent = "0 checked in"; } } });
     if (ev.length) st.since = ev[ev.length - 1].seq;
   } catch (_) {}
   st.ft = setTimeout(feedLoop, document.visibilityState === "visible" ? 1500 : 10000);
