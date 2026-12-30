@@ -137,7 +137,8 @@ function up(d){ if (!d || !d.id) return; const k = String(d.id).toUpperCase(); s
 async function loadData(){
   try {
     const b = await api("bootstrap");
-    st.settings = b.settings || {}; st.del = new Map();
+    const prevDay = st.settings && st.settings.scanDay; st.settings = b.settings || {}; st.del = new Map();
+    if (prevDay && st.settings.scanDay && prevDay !== st.settings.scanDay) { const bn = $("#banner"); bn.style.background = "#6E0D12"; bn.textContent = "EC has set the scanning day to " + st.settings.scanDay + "."; bn.hidden = false; clearTimeout(st.bt); st.bt = setTimeout(() => { bn.hidden = true; bn.style.background = ""; }, 8000); }
     (b.delegates || []).forEach(d => st.del.set(String(d.id).toUpperCase(), d));
     st.since = b.feedSeq || 0; st.ready = true; showTop(); feedLoop();
   } catch (_) { if (st.token) setTimeout(loadData, 4000); }
@@ -212,10 +213,11 @@ function late(r, job){
   const d = r.delegate || st.del.get(job.id), nm = (d && d.name) || job.id;
   const msg = { dup:"was ALREADY checked in at another desk", blocked:"is BLOCKED from entry", removed:"was REMOVED from their delegation", notregistered:"is NOT registered yet", notfound:"is NOT in our records", error:"was NOT saved. Scan their card again" }[r.outcome];
   if (!msg) return;
-  const b = $("#banner"); b.textContent = "Stop: " + nm + " " + msg + "."; b.hidden = false;
+  const b = $("#banner"); b.style.background = ""; b.textContent = "Stop: " + nm + " " + msg + "."; b.hidden = false;
   clearTimeout(st.bt); st.bt = setTimeout(() => { b.hidden = true; }, 9000);
   beep("bad");
 }
+function dupText(at,by){if(!at)return "Scanned earlier"+(by?" by "+by:"")+". Check their CNIC.";const t=new Date(at),s=Math.max(0,Math.round((Date.now()-t)/1000)),tm=t.toLocaleString("en-PK",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit",second:"2-digit"}),ago=s<60?s+" sec ago":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" hr ago":Math.round(s/86400)+" days ago";let who="",stn="";if(by){const p=String(by).split(" @ ");who=p[0].replace(/ \([^)]*\)$/,"");stn=p[1]||"";}const where=(who?" by "+who:"")+(stn?" at station \u201c"+stn+"\u201d":"");return "First scanned "+tm+" ("+ago+")"+where+". "+(s<90?"Probably the same card scanned twice just now.":"If they weren\u2019t already let in, this may be a shared or copied card: check their CNIC.");}
 const when = iso => iso ? new Date(iso).toLocaleString("en-PK", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" }) : "";
 const tm = iso => iso ? new Date(iso).toLocaleTimeString("en-PK", { hour:"numeric", minute:"2-digit" }) : "";
 function verdict(r, job){
@@ -226,7 +228,7 @@ function verdict(r, job){
   else if (r.outcome === "removed") { lvl = "bad"; t = "Removed from delegation"; s = (d.remWhy ? d.remWhy + ". " : "") + "Don't admit. Send to Registrations."; }
   else if (r.outcome === "blocked") { lvl = "bad"; t = "Entry blocked"; s = d.blockWhy || "Unpaid fines PKR " + Number(d.unpaid || 0).toLocaleString(); }
   else if (r.outcome === "notregistered") { lvl = "bad"; t = "Not registered yet"; s = "Send them to the Registration Desk first."; }
-  else if (r.outcome === "dup") { lvl = "warn"; t = desk === "Socials" ? "Already entered today" : "Already registered"; s = when(r.at) + (r.by ? " by " + r.by : "") + ". Possible shared or copied card."; }
+  else if (r.outcome === "dup") { lvl = "warn"; t = desk === "Socials" ? "Already entered today" : "Already registered"; s = dupText(r.at, r.by); }
   else { t = desk === "Socials" ? "Verified · entry recorded" : "Verified · registered"; s = tm(r.at); if (Number(d.unpaid) > 0) { lvl = "warn"; s += " · unpaid fines PKR " + Number(d.unpaid).toLocaleString(); } st.n++; $("#count").textContent = st.n + " checked in"; }
   const pills = [];
   if (d && r.outcome !== "notfound") {
