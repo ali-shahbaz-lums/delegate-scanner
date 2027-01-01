@@ -160,7 +160,7 @@ function predict(d){
   if (!d) return { outcome:"notfound" };
   if (d.removed) return { outcome:"removed" };
   if (blockedOf(d)) return { outcome:"blocked" };
-  if (st.desk === "Registration") return d.regAt ? { outcome:"dup", at:d.regAt, by:d.regBy } : { outcome:"ok" };
+  if (st.desk === "Registration") { const day = (st.settings && st.settings.scanDay) || "Day 1", rd = d.regDays || {}, t = rd[day]; if (t) return { outcome:"dup", at:t.at, by:t.by, day }; return { outcome:"ok", day, prevDays: Object.keys(rd).filter(k => k !== day).sort().map(k => ({ day:k, at:rd[k].at, by:rd[k].by })) }; }
   if (st.settings.socialsNeedsReg && !d.regAt) return { outcome:"notregistered" };
   if (sameDay(d.socLast)) return { outcome:"dup", at:d.socLast };
   return { outcome:"ok" };
@@ -177,9 +177,9 @@ function onCode(text){
   if (p) {
     job.pred = p.outcome;
     if (p.outcome === "ok") {
-      job.prev = { regAt: d.regAt, regBy: d.regBy, socLast: d.socLast };
+      job.prev = { regAt: d.regAt, regBy: d.regBy, socLast: d.socLast, regDays: d.regDays };
       const iso = new Date().toISOString();
-      if (st.desk === "Registration") { d.regAt = iso; d.regBy = st.me.name; } else d.socLast = iso;
+      if (st.desk === "Registration") { if (!d.regAt) { d.regAt = iso; d.regBy = st.me.name; } d.regDays = Object.assign({}, d.regDays || {}, { [p.day]: { at: iso, by: st.me.name } }); } else d.socLast = iso;
       p.at = iso;
     }
     verdict(Object.assign({ delegate: d }, p), job);
@@ -228,8 +228,8 @@ function verdict(r, job){
   else if (r.outcome === "removed") { lvl = "bad"; t = "Removed from delegation"; s = (d.remWhy ? d.remWhy + ". " : "") + "Don't admit. Send to Registrations."; }
   else if (r.outcome === "blocked") { lvl = "bad"; t = "Entry blocked"; s = d.blockWhy || "Unpaid fines PKR " + Number(d.unpaid || 0).toLocaleString(); }
   else if (r.outcome === "notregistered") { lvl = "bad"; t = "Not registered yet"; s = "Send them to the Registration Desk first."; }
-  else if (r.outcome === "dup") { lvl = "warn"; t = desk === "Socials" ? "Already entered today" : "Already registered"; s = dupText(r.at, r.by); }
-  else { t = desk === "Socials" ? "Verified · entry recorded" : "Verified · registered"; s = tm(r.at); if (Number(d.unpaid) > 0) { lvl = "warn"; s += " · unpaid fines PKR " + Number(d.unpaid).toLocaleString(); } st.n++; $("#count").textContent = st.n + " checked in"; }
+  else if (r.outcome === "dup") { lvl = "warn"; t = desk === "Socials" ? "Already entered today" : (r.day ? "Already registered for " + r.day : "Already registered"); s = dupText(r.at, r.by); }
+  else { const pd = r.prevDays || []; if (desk !== "Socials" && r.day) { t = pd.length ? "Registered for " + r.day : "Registered fresh · " + r.day; s = (pd.length ? "Also registered " + pd.map(x => x.day + " (" + new Date(x.at).toLocaleString("en-PK", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" }) + ")").join(", ") + " · " : "First time at the desk · ") + tm(r.at); } else { t = desk === "Socials" ? "Verified · entry recorded" : "Verified · registered"; s = tm(r.at); } if (Number(d.unpaid) > 0) { lvl = "warn"; s += " · unpaid fines PKR " + Number(d.unpaid).toLocaleString(); } st.n++; $("#count").textContent = st.n + " checked in"; }
   const pills = [];
   if (d && r.outcome !== "notfound") {
     if (d.type) pills.push(["role", d.type]);
